@@ -10,34 +10,21 @@ import {
   AlertCircle,
   Loader2,
   ChevronRight,
-  ChevronLeft,
-  LogOut,
-  LogIn,
-  Mail,
-  Trash2,
-  Download
+  ChevronLeft
 } from 'lucide-react';
 import axios from 'axios';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { TimetableData, AffectedSlot, SavedTimetable } from './types';
-import { supabase } from './supabase';
-import { User } from '@supabase/supabase-js';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
 export default function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [email, setEmail] = useState('');
-  const [otp, setOtp] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
-  const [authSubmitting, setAuthSubmitting] = useState(false);
   const [teachers, setTeachers] = useState('Dr. Smith, Prof. Johnson, Dr. Williams, Prof. Brown, Dr. Jones, Prof. Garcia');
   const [periodsPerDay, setPeriodsPerDay] = useState(6);
-  const [classes] = useState(['CSE1', 'CSE2', 'CSE3']);
+  const [classes, setClasses] = useState('CSE1, CSE2, CSE3');
   const [timetable, setTimetable] = useState<TimetableData | null>(null);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'generate' | 'view' | 'history' | 'absent'>('generate');
@@ -45,94 +32,11 @@ export default function App() {
   const [absentTeacher, setAbsentTeacher] = useState('');
   const [affectedSlots, setAffectedSlots] = useState<AffectedSlot[]>([]);
   const [currentDayIndex, setCurrentDayIndex] = useState(0);
-  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
   useEffect(() => {
-    if (!supabase) {
-      setAuthLoading(false);
-      return;
-    }
-
-    // Check if we have a hash in the URL (from a Magic Link)
-    if (window.location.hash) {
-      setAuthLoading(true);
-    }
-
-    // Check current session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-      setAuthLoading(false);
-      // Clear hash after successful login
-      if (session && window.location.hash) {
-        window.history.replaceState(null, '', window.location.pathname);
-      }
-    });
-
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-      if (session) {
-        setAuthLoading(false);
-        setOtpSent(false);
-      }
-    });
-
-    return () => subscription.unsubscribe();
+    fetchHistory();
   }, []);
-
-  useEffect(() => {
-    if (user) {
-      fetchHistory();
-    }
-  }, [user]);
-
-  const handleSendOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!supabase) return;
-    setAuthSubmitting(true);
-    try {
-      const { error } = await supabase.auth.signInWithOtp({
-        email,
-        options: {
-          shouldCreateUser: true,
-          emailRedirectTo: window.location.origin,
-        }
-      });
-      if (error) throw error;
-      setOtpSent(true);
-      alert("Check your email! If you get a link, click it. If you get a code, enter it below.");
-    } catch (error: any) {
-      alert(error.message);
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
-
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!supabase) return;
-    setAuthSubmitting(true);
-    try {
-      const { error } = await supabase.auth.verifyOtp({
-        email,
-        token: otp,
-        type: 'email',
-      });
-      if (error) throw error;
-    } catch (error: any) {
-      alert(error.message);
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    if (!supabase) return;
-    await supabase.auth.signOut();
-    setOtpSent(false);
-    setEmail('');
-    setOtp('');
-  };
 
   const fetchHistory = async () => {
     try {
@@ -144,12 +48,16 @@ export default function App() {
   };
 
   const generateTimetable = async () => {
+    if (!teachers.trim() || !classes.trim()) {
+      alert("Please enter both teachers and target classes.");
+      return;
+    }
     setLoading(true);
     try {
       const response = await axios.post('/api/generate', {
         teachers,
         periodsPerDay,
-        classes
+        classes: classes.split(',').map(c => c.trim()).filter(Boolean)
       });
       setTimetable(response.data.timetable);
       setActiveTab('view');
@@ -162,7 +70,7 @@ export default function App() {
 
   const saveTimetable = async () => {
     if (!timetable) return;
-    if (!process.env.SUPABASE_URL && !window.location.host.includes('localhost')) {
+    if (!axios.defaults.baseURL && !window.location.host.includes('localhost') && !process.env.SUPABASE_URL) {
       alert("Supabase credentials are not configured. Please set SUPABASE_URL and SUPABASE_ANON_KEY in the Secrets panel.");
       return;
     }
@@ -197,134 +105,15 @@ export default function App() {
     }
   };
 
-  const deleteTimetable = async (id: number, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!window.confirm("Are you sure you want to delete this timetable?")) return;
-    setLoading(true);
-    try {
-      await axios.delete(`/api/delete/${id}`);
-      await fetchHistory();
-    } catch (error) {
-      console.error("Error deleting timetable:", error);
-      alert("Failed to delete.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const exportToCSV = () => {
-    if (!timetable) return;
-    const rows = [["Day", "Period", ...classes]];
-    days.forEach(day => {
-      for (let p = 1; p <= periodsPerDay; p++) {
-        const row = [day, `Period ${p}`];
-        classes.forEach(cls => {
-          row.push(timetable[day]?.[p]?.[cls] || "-");
-        });
-        rows.push(row);
-      }
-    });
-
-    const csvContent = "data:text/csv;charset=utf-8," + rows.map(e => e.join(",")).join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `timetable_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  if (authLoading) {
-    return (
-      <div className="min-h-screen bg-[#F5F5F0] flex items-center justify-center">
-        <Loader2 className="w-12 h-12 animate-spin text-[#141414]" />
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <div className="min-h-screen bg-[#F5F5F0] flex flex-col items-center justify-center p-8">
-        <div className="max-w-md w-full bg-white border border-[#141414] p-12 shadow-[16px_16px_0px_0px_rgba(20,20,20,1)] text-center">
-          <div className="w-20 h-20 bg-[#141414] text-white rounded-full flex items-center justify-center mx-auto mb-8">
-            <Calendar className="w-10 h-10" />
-          </div>
-          <h1 className="text-4xl font-serif italic mb-4">Timetable Master</h1>
-          <p className="text-sm font-mono uppercase tracking-widest opacity-50 mb-12">Institutional Resource Planning</p>
-          
-          {!otpSent ? (
-            <form onSubmit={handleSendOtp} className="space-y-6">
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-widest mb-2 opacity-50 text-left">Institutional Email</label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@university.edu"
-                  className="w-full p-4 border border-[#141414] focus:outline-none focus:ring-2 focus:ring-[#141414]"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={authSubmitting}
-                className="w-full bg-[#141414] text-white p-5 font-bold uppercase tracking-widest hover:bg-[#333] transition-all flex items-center justify-center gap-4 group"
-              >
-                {authSubmitting ? <Loader2 className="animate-spin" /> : <Mail className="w-5 h-5" />}
-                Send Login OTP
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={handleVerifyOtp} className="space-y-6">
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-widest mb-2 opacity-50 text-left">Enter 6-Digit OTP</label>
-                <input
-                  type="text"
-                  required
-                  value={otp}
-                  onChange={(e) => setOtp(e.target.value)}
-                  placeholder="000000"
-                  className="w-full p-4 border border-[#141414] focus:outline-none focus:ring-2 focus:ring-[#141414] text-center text-2xl tracking-[0.5em] font-mono"
-                  maxLength={6}
-                />
-                <p className="mt-2 text-[10px] opacity-40">Sent to {email}</p>
-              </div>
-              <button
-                type="submit"
-                disabled={authSubmitting}
-                className="w-full bg-[#141414] text-white p-5 font-bold uppercase tracking-widest hover:bg-[#333] transition-all flex items-center justify-center gap-4 group"
-              >
-                {authSubmitting ? <Loader2 className="animate-spin" /> : <LogIn className="w-5 h-5" />}
-                Verify & Enter
-              </button>
-              <button
-                type="button"
-                onClick={() => setOtpSent(false)}
-                className="text-xs font-bold uppercase tracking-widest opacity-40 hover:opacity-100 transition-opacity"
-              >
-                Change Email
-              </button>
-            </form>
-          )}
-          
-          <p className="mt-8 text-xs opacity-40 leading-relaxed">
-            Secure access required for faculty management and schedule generation.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="min-h-screen bg-[#F5F5F0] text-[#141414] font-sans">
       {/* Header */}
-      <header className="border-b border-[#141414] p-6 flex justify-between items-center bg-white sticky top-0 z-50">
+      <header className="border-b border-[#141414] p-6 flex justify-between items-center bg-white">
         <div className="flex items-center gap-3">
           <Calendar className="w-8 h-8" />
           <h1 className="text-2xl font-bold tracking-tight uppercase">Timetable Master</h1>
         </div>
-        <nav className="flex gap-8 items-center">
+        <nav className="flex gap-8">
           {[
             { id: 'generate', label: 'Generator', icon: Plus },
             { id: 'view', label: 'View', icon: Calendar },
@@ -343,22 +132,6 @@ export default function App() {
               {tab.label}
             </button>
           ))}
-          
-          <div className="h-8 w-[1px] bg-[#141414] opacity-10 mx-2"></div>
-          
-          <div className="flex items-center gap-4">
-            <div className="text-right hidden sm:block">
-              <p className="text-[10px] font-bold uppercase tracking-widest opacity-40">Active User</p>
-              <p className="text-xs font-medium">{user.email}</p>
-            </div>
-            <button 
-              onClick={handleSignOut}
-              className="p-2 border border-[#141414] hover:bg-[#141414] hover:text-white transition-all rounded-full"
-              title="Sign Out"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
         </nav>
       </header>
 
@@ -385,7 +158,7 @@ export default function App() {
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-6">
+                <div className="grid grid-cols-1 gap-6">
                   <div>
                     <label className="block text-xs font-bold uppercase tracking-widest mb-2 opacity-50">Periods Per Day</label>
                     <input
@@ -396,33 +169,24 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold uppercase tracking-widest mb-2 opacity-50">Target Classes</label>
-                    <div className="p-4 border border-[#141414] bg-gray-50 font-mono text-sm">
-                      {classes.join(", ")}
-                    </div>
+                    <label className="block text-xs font-bold uppercase tracking-widest mb-2 opacity-50">Target Classes (Comma Separated)</label>
+                    <textarea
+                      value={classes}
+                      onChange={(e) => setClasses(e.target.value)}
+                      className="w-full p-4 border border-[#141414] focus:outline-none focus:ring-2 focus:ring-[#141414] min-h-[120px] font-mono text-sm"
+                      placeholder="Enter class names..."
+                    />
                   </div>
                 </div>
 
-                <div className="flex gap-4">
-                  <button
-                    onClick={generateTimetable}
-                    disabled={loading}
-                    className="flex-1 bg-[#141414] text-white p-4 font-bold uppercase tracking-widest hover:bg-[#333] transition-colors flex justify-center items-center gap-2"
-                  >
-                    {loading ? <Loader2 className="animate-spin" /> : <Plus className="w-5 h-5" />}
-                    Generate Timetable
-                  </button>
-                  <button
-                    onClick={() => {
-                      setTeachers('Dr. Smith, Prof. Johnson, Dr. Williams, Prof. Brown, Dr. Jones, Prof. Garcia');
-                      setPeriodsPerDay(6);
-                    }}
-                    className="p-4 border border-[#141414] hover:bg-gray-50 transition-colors"
-                    title="Reset to Defaults"
-                  >
-                    <Trash2 className="w-5 h-5 opacity-40" />
-                  </button>
-                </div>
+                <button
+                  onClick={generateTimetable}
+                  disabled={loading}
+                  className="w-full bg-[#141414] text-white p-4 font-bold uppercase tracking-widest hover:bg-[#333] transition-colors flex justify-center items-center gap-2"
+                >
+                  {loading ? <Loader2 className="animate-spin" /> : <Plus className="w-5 h-5" />}
+                  Generate Timetable
+                </button>
               </div>
             </div>
 
@@ -467,19 +231,11 @@ export default function App() {
                       <ChevronRight />
                     </button>
                     <button
-                      onClick={exportToCSV}
-                      className="p-3 border border-[#141414] hover:bg-white transition-colors flex items-center gap-2 text-xs font-bold uppercase tracking-widest"
-                      title="Export to CSV"
-                    >
-                      <Download className="w-4 h-4" />
-                      Export CSV
-                    </button>
-                    <button
                       onClick={saveTimetable}
                       disabled={loading}
                       className="bg-[#141414] text-white px-6 py-3 font-bold uppercase tracking-widest flex items-center gap-2 hover:bg-[#333]"
                     >
-                      {loading ? <Loader2 className="animate-spin w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                      {loading ? <Loader2 className="animate-spin w-4 h-4" /> : <Save className="w-4 h-4" />}
                       Save to Cloud
                     </button>
                   </div>
@@ -498,7 +254,7 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {classes.map((className) => (
+                      {classes.split(',').map(c => c.trim()).filter(Boolean).map((className) => (
                         <tr key={className} className="border-b border-[#141414] hover:bg-gray-50 transition-colors">
                           <td className="p-6 border-r border-[#141414] font-bold bg-gray-50">
                             {className}
@@ -550,58 +306,38 @@ export default function App() {
         {/* Absentee Tab */}
         {activeTab === 'absent' && (
           <div className="animate-in fade-in duration-500">
-            <div className="flex justify-between items-end mb-12">
-              <div>
-                <h2 className="text-4xl font-serif italic">Impact Analysis: {absentTeacher || "No Selection"}</h2>
-                <p className="text-sm font-mono uppercase tracking-widest opacity-50 mt-2">Substitution Strategy Dashboard</p>
-              </div>
-              {affectedSlots.length > 0 && (
-                <div className="text-right">
-                  <p className="text-[10px] font-bold uppercase tracking-widest opacity-40">Total Impacted Slots</p>
-                  <p className="text-3xl font-mono">{affectedSlots.length}</p>
-                </div>
-              )}
-            </div>
+            <h2 className="text-4xl font-serif italic mb-8">Impact Analysis: {absentTeacher}</h2>
             
             {affectedSlots.length === 0 ? (
-              <div className="p-20 border-2 border-dashed border-[#141414] text-center opacity-40 bg-white">
-                <UserX className="w-12 h-12 mx-auto mb-4" />
-                <p className="text-xl font-serif italic">Select a teacher in the 'View' tab to analyze substitution impact.</p>
+              <div className="p-12 border-2 border-dashed border-[#141414] text-center opacity-40">
+                <CheckCircle2 className="w-12 h-12 mx-auto mb-4" />
+                <p className="text-xl font-serif italic">No affected slots found or no teacher selected.</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-0 border border-[#141414]">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {affectedSlots.map((slot, idx) => (
-                  <div key={idx} className="bg-white border-r border-b border-[#141414] p-8 hover:bg-gray-50 transition-colors">
-                    <div className="flex justify-between items-start mb-6">
+                  <div key={idx} className="bg-white border border-[#141414] p-6 shadow-[6px_6px_0px_0px_rgba(20,20,20,1)]">
+                    <div className="flex justify-between items-start mb-4">
                       <div>
                         <span className="text-[10px] font-mono uppercase tracking-widest bg-[#141414] text-white px-2 py-1">
                           {slot.day}
                         </span>
-                        <h4 className="text-2xl font-bold mt-3">{slot.className}</h4>
+                        <h4 className="text-xl font-bold mt-2">{slot.className}</h4>
                       </div>
-                      <div className="text-right">
-                        <p className="text-[10px] font-bold uppercase tracking-widest opacity-40">Period</p>
-                        <p className="text-lg font-mono">{slot.period}</p>
-                      </div>
+                      <span className="text-sm font-mono opacity-50">Period {slot.period}</span>
                     </div>
                     
-                    <div className="mt-8">
-                      <p className="text-[10px] font-bold uppercase tracking-widest mb-4 opacity-50 flex items-center gap-2">
-                        <Users className="w-3 h-3" />
-                        Available Substitutes
-                      </p>
-                      <div className="grid grid-cols-1 gap-2">
+                    <div className="mt-6">
+                      <p className="text-xs font-bold uppercase tracking-widest mb-3 opacity-50">Available Substitutes</p>
+                      <div className="flex flex-wrap gap-2">
                         {slot.freeTeachers.length > 0 ? (
                           slot.freeTeachers.map(t => (
-                            <div key={t} className="text-xs font-mono border border-[#141414] p-3 flex justify-between items-center group cursor-pointer hover:bg-[#141414] hover:text-white transition-all">
-                              <span>{t}</span>
-                              <ChevronRight className="w-3 h-3 opacity-0 group-hover:opacity-100" />
-                            </div>
+                            <span key={t} className="text-xs border border-[#141414] px-2 py-1 hover:bg-[#141414] hover:text-white transition-colors cursor-default">
+                              {t}
+                            </span>
                           ))
                         ) : (
-                          <div className="text-xs italic opacity-40 p-4 border border-dashed border-[#141414] text-center">
-                            No free teachers available for this slot
-                          </div>
+                          <span className="text-xs italic opacity-40">No free teachers available</span>
                         )}
                       </div>
                     </div>
@@ -644,17 +380,8 @@ export default function App() {
                         </p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-4">
-                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest opacity-0 group-hover:opacity-100 transition-opacity">
-                        Restore View <ChevronRight className="w-4 h-4" />
-                      </div>
-                      <button
-                        onClick={(e) => deleteTimetable(item.id, e)}
-                        className="p-2 text-red-600 hover:bg-red-50 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
-                        title="Delete"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest opacity-0 group-hover:opacity-100 transition-opacity">
+                      Restore View <ChevronRight className="w-4 h-4" />
                     </div>
                   </div>
                 ))}

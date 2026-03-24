@@ -1,5 +1,5 @@
 {
-  "name": "Timetable Master Pro",
-  "description": "Professional institutional resource planning and automated timetable generation system with absentee impact analysis.",
+  "name": "Timetable Master",
+  "description": "A smart timetable generation and management system for educational institutions, featuring automated scheduling, conflict resolution, and absentee impact analysis.",
   "requestFramePermissions": []
 }

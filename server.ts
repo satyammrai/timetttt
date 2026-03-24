@@ -25,7 +25,7 @@ app.post("/api/generate", (req, res) => {
   }
 
   const teacherList = teachers.split(",").map((t: string) => t.trim()).filter(Boolean);
-  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   
   const generateSingleDay = (day: string, teacherList: string[], classes: string[], periods: number) => {
     const dayTimetable: any = {};
@@ -126,54 +126,25 @@ app.post("/api/absent", (req, res) => {
 
 // Save to Supabase
 app.post("/api/save", async (req, res) => {
-  try {
-    const { timetable } = req.body;
-    if (!timetable) return res.status(400).json({ error: "No timetable provided" });
+  const { timetable } = req.body;
+  const { data, error } = await supabase
+    .from("timetables")
+    .insert([{ timetable }])
+    .select();
 
-    const { data, error } = await supabase
-      .from("timetables")
-      .insert([{ timetable }])
-      .select();
-
-    if (error) throw error;
-    res.json({ data });
-  } catch (error: any) {
-    console.error("Save error:", error);
-    res.status(500).json({ error: error.message });
-  }
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ data });
 });
 
 // Get from Supabase
 app.get("/api/get", async (req, res) => {
-  try {
-    const { data, error } = await supabase
-      .from("timetables")
-      .select("*")
-      .order("created_at", { ascending: false });
+  const { data, error } = await supabase
+    .from("timetables")
+    .select("*")
+    .order("created_at", { ascending: false });
 
-    if (error) throw error;
-    res.json({ data });
-  } catch (error: any) {
-    console.error("Fetch error:", error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// Delete from Supabase
-app.delete("/api/delete/:id", async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { error } = await supabase
-      .from("timetables")
-      .delete()
-      .eq("id", id);
-
-    if (error) throw error;
-    res.json({ success: true });
-  } catch (error: any) {
-    console.error("Delete error:", error);
-    res.status(500).json({ error: error.message });
-  }
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ data });
 });
 
 async function startServer() {
